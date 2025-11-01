@@ -1,0 +1,183 @@
+// Role-Based Access Control (RBAC) example using React + Express + JWT
+// Roles: Admin, User, Moderator
+// Frontend (React) handles route protection by roles; backend issues role claims in JWTs.
+
+/* ---------------------- FRONTEND (src/) ---------------------- */
+
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import { createRoot } from 'react-dom/client';
+import {
+  BrowserRouter as Router,
+  Routes,
+  Route,
+  Navigate,
+  useNavigate,
+} from 'react-router-dom';
+
+const AuthContext = createContext();
+function useAuth() { return useContext(AuthContext); }
+
+function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [token, setToken] = useState(localStorage.getItem('token'));
+  const [loading, setLoading] = useState(!!token);
+
+  useEffect(() => {
+    async function verify() {
+      try {
+        const res = await fetch('/api/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setUser({ username: data.username, role: data.role });
+        } else {
+          logout();
+        }
+      } catch {
+        logout();
+      } finally {
+        setLoading(false);
+      }
+    }
+    if (token) verify(); else setLoading(false);
+  }, [token]);
+
+  const login = async (username, password) => {
+    const res = await fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok) throw new Error('Login failed');
+    const data = await res.json();
+    localStorage.setItem('token', data.token);
+    setToken(data.token);
+    setUser({ username: data.username, role: data.role });
+  };
+
+  const logout = () => {
+    localStorage.removeItem('token');
+    setToken(null);
+    setUser(null);
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, token, login, logout, loading }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+function LoginPage() {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(null);
+  const auth = useAuth();
+  const navigate = useNavigate();
+
+  const submit = async (e) => {
+    e.preventDefault();
+    try {
+      await auth.login(username, password);
+      navigate('/dashboard');
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 400, margin: '2rem auto', border: '1px solid #ddd', padding: 20 }}>
+      <h2>Login</h2>
+      <form onSubmit={submit}>
+        <input placeholder="Username" value={username} onChange={e=>setUsername(e.target.value)} required />
+        <input placeholder="Password" type="password" value={password} onChange={e=>setPassword(e.target.value)} required />
+        {error && <p style={{ color: 'red' }}>{error}</p>}
+        <button type="submit">Login</button>
+      </form>
+    </div>
+  );
+}
+
+function ProtectedRoute({ roles, children }) {
+  const { user, loading } = useAuth();
+  if (loading) return <div>Loading...</div>;
+  if (!user) return <Navigate to="/login" replace />;
+  if (roles && !roles.includes(user.role)) return <h3>Access Denied</h3>;
+  return children;
+}
+
+function Dashboard() {
+  const { user, logout } = useAuth();
+  return (
+    <div style={{ padding: 20 }}>
+      <h2>Dashboard ({user.role})</h2>
+      <button onClick={logout}>Logout</button>
+    </div>
+  );
+}
+
+function AdminPage() { return <h2>Admin Page - Only Admins</h2>; }
+function ModeratorPage() { return <h2>Moderator Page</h2>; }
+function UserPage() { return <h2>User Page</h2>; }
+
+function App() {
+  return (
+    <Router>
+      <AuthProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/dashboard" element={<ProtectedRoute roles={['Admin','User','Moderator']}><Dashboard /></ProtectedRoute>} />
+          <Route path="/admin" element={<ProtectedRoute roles={['Admin']}><AdminPage /></ProtectedRoute>} />
+          <Route path="/moderator" element={<ProtectedRoute roles={['Admin','Moderator']}><ModeratorPage /></ProtectedRoute>} />
+          <Route path="/user" element={<ProtectedRoute roles={['User','Admin']}><UserPage /></ProtectedRoute>} />
+          <Route path="/" element={<Navigate to="/dashboard" />} />
+        </Routes>
+      </AuthProvider>
+    </Router>
+  );
+}
+
+const root = createRoot(document.getElementById('root'));
+root.render(<App />);
+
+/* ---------------------- BACKEND (Express) ---------------------- */
+
+/*
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const bodyParser = require('body-parser');
+
+const app = express();
+app.use(bodyParser.json());
+
+const JWT_SECRET = 'supersecret';
+const users = [
+  { username: 'alice', password: 'pass123', role: 'User' },
+  { username: 'bob', password: 'pass123', role: 'Moderator' },
+  { username: 'admin', password: 'admin123', role: 'Admin' },
+];
+
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body;
+  const user = users.find(u => u.username === username && u.password === password);
+  if (!user) return res.status(401).json({ message: 'Invalid credentials' });
+  const token = jwt.sign({ username, role: user.role }, JWT_SECRET, { expiresIn: '1h' });
+  res.json({ token, username, role: user.role });
+});
+
+app.post('/api/verify', (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const token = authHeader.split(' ')[1];
+  if (!token) return res.status(401).json({ message: 'Missing token' });
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    res.json({ username: decoded.username, role: decoded.role });
+  } catch {
+    res.status(401).json({ message: 'Invalid token' });
+  }
+});
+
+app.listen(4000, () => console.log('Server running on http://localhost:4000'));
+*/
